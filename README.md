@@ -77,6 +77,12 @@ Apex stays strict for a selection, as Salesforce requires Apex tests and coverag
 
 The org rejects a `flow-class-names` selection as a whole if one of its flows has no flow tests, so the tests of the other flows wouldn't run either. The action therefore leaves out the flows without a flow test in the project - a `*.flowtest-meta.xml` file naming the flow in `<flowApiName>` - with a warning, and runs the rest. Flow tests that only exist in the org can be run with `test-level` or `flow-tests`.
 
+### An org that several runs test in
+
+An org refuses an Apex or Flow test run with `ALREADY_IN_PROCESS` while the same tests are already queued there: by another run of the same workflow, by another repository that tests in the same org, or by someone running tests in Setup. No test has run then, so the action waits `retry-wait` seconds and starts the run again, up to `retry-attempts` times (by default 5 times a minute apart), with a warning for each attempt. Only this error is retried - a test failure or any other error fails the step right away. Set `retry-attempts` to `0` to fail on the first refusal.
+
+Within one repository, a [concurrency group](https://docs.github.com/en/actions/using-jobs/using-concurrency) on the job that tests in the org keeps its runs from overlapping in the first place. Concurrency groups don't reach across repositories, so where several repositories share an org, the retry is what keeps them from failing each other's runs.
+
 ### Apex tests only (default)
 
 ```yaml
@@ -162,6 +168,8 @@ The tests of the project are found by their metadata files (`AiEvaluationDefinit
 | `lwc-lcov-path`    | no       | `./coverage/lcov.info`      | Path to the lcov report produced by the LWC tests, used to report overall coverage.            |
 | `wait`             | no       | `33`                        | Number of minutes to wait for each Apex, Flow and agent test run to complete.                         |
 | `api-version`      | no       |                             | Override the api version used for Apex, Flow and agent test api requests, e.g. `68.0`.                |
+| `retry-attempts`   | no       | `5`                         | How often to start an Apex or Flow test run again when the org refuses it because the same tests are already queued there (`ALREADY_IN_PROCESS`). `0` fails right away. See [An org that several runs test in](#an-org-that-several-runs-test-in). |
+| `retry-wait`       | no       | `60`                        | Number of seconds to wait before each new attempt of a refused Apex or Flow test run.                 |
 | `step-summary`     | no       | `true`                      | Write a result section to the GitHub Actions [job summary](https://docs.github.com/en/actions/using-workflows/workflow-commands-for-github-actions#adding-a-job-summary). Set to `false` to avoid collisions with a custom workflow summary. |
 
 ## Outputs
