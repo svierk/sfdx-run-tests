@@ -103,6 +103,17 @@ inputs:
   api-version:
     description: Override the api version used for Apex, Flow and agent test api requests, for example '68.0'.
     required: false
+  retry-attempts:
+    description: >
+      How often to start an Apex or Flow test run again when the org refuses it because the same tests are
+      already queued there (ALREADY_IN_PROCESS) - by another workflow run, another repository that tests in the
+      same org, or someone in Setup. No test has run then. Set to 0 to fail right away.
+    required: false
+    default: '5'
+  retry-wait:
+    description: Number of seconds to wait before each new attempt of a refused Apex or Flow test run.
+    required: false
+    default: '60'
   step-summary:
     description: Write a result section to the GitHub Actions job summary. Set to false to avoid collisions with a custom workflow summary.
     required: false
@@ -158,6 +169,8 @@ runs:
         LWC_LCOV_PATH: ${{ inputs.lwc-lcov-path }}
         WAIT: ${{ inputs.wait }}
         API_VERSION: ${{ inputs.api-version }}
+        RETRY_ATTEMPTS: ${{ inputs.retry-attempts }}
+        RETRY_WAIT: ${{ inputs.retry-wait }}
         STEP_SUMMARY: ${{ inputs.step-summary }}
       run: |
         set -uo pipefail
@@ -175,6 +188,31 @@ runs:
         # npm/plugin JIT-install noise (some of which contains "{"). Keeps
         # everything from the first line that starts with "{".
         extract_json() { awk '/^[[:space:]]*\{/{f=1} f'; }
+
+        # Starts a test run with `<command> --json` and stores the CLI's output in
+        # RUN_OUTPUT, the JSON in it in RUN_JSON and the exit code in RUN_CODE.
+        # The org refuses a test run with ALREADY_IN_PROCESS while the same tests
+        # are queued there - by another workflow run, another repository that
+        # tests in the same org, or someone in Setup. No test has run then, so
+        # wait and start it again, up to RETRY_ATTEMPTS times.
+        run_test_command() {
+          local label=$1
+          shift
+          local attempt=0 error
+          while :; do
+            RUN_OUTPUT=$("$@" --json) && RUN_CODE=0 || RUN_CODE=$?
+            RUN_JSON=$(printf '%s\n' "$RUN_OUTPUT" | extract_json)
+            # The CLI puts the API's error code in `code` (shown as "Error (CODE)"),
+            # and for most API errors in `name` as well.
+            error=$(echo "$RUN_JSON" | jq -r '[.code, .name] | map(select(. == "ALREADY_IN_PROCESS")) | first // empty' 2>/dev/null || true)
+            if [[ $RUN_CODE -eq 0 || "$error" != "ALREADY_IN_PROCESS" || $attempt -ge $RETRY_ATTEMPTS ]]; then
+              return 0
+            fi
+            attempt=$((attempt + 1))
+            echo "::warning::The $label tests are already queued in the org by another run - starting them again in ${RETRY_WAIT}s (attempt $attempt of $RETRY_ATTEMPTS)."
+            sleep "$RETRY_WAIT"
+          done
+        }
 
         # Splits a comma- or newline-separated input into the global SPLIT array
         # and trims the surrounding whitespace, so that both notations work:
@@ -347,6 +385,12 @@ runs:
             selection_ok=false
           fi
         fi
+        for retry_input in "retry-attempts:$RETRY_ATTEMPTS" "retry-wait:$RETRY_WAIT"; do
+          if [[ ! "${retry_input#*:}" =~ ^[0-9]+$ ]]; then
+            echo "::error::${retry_input%%:*} must be a whole number of 0 or more, got '${retry_input#*:}'."
+            selection_ok=false
+          fi
+        done
         [[ "$selection_ok" == "true" ]] || exit 1
 
         # ----------------------------- Apex tests -----------------------------
@@ -360,8 +404,9 @@ runs:
 
           # Capture the CLI exit code explicitly (non-zero means the run reported
           # test failures) so we can record it and still continue to the summary.
-          apex_result=$(sf apex run test "${apex_args[@]}" --json) && code=0 || code=$?
-          apex_result=$(printf '%s\n' "$apex_result" | extract_json)
+          run_test_command Apex sf apex run test "${apex_args[@]}"
+          apex_result=$RUN_JSON
+          code=$RUN_CODE
           render_test_results "Apex test" "$apex_result"
 
           summary=$(echo "$apex_result" | jq '.result.summary // {}' 2>/dev/null)
@@ -484,8 +529,8 @@ runs:
             [[ -n "$TARGET_ORG" ]] && run_args+=(--target-org "$TARGET_ORG")
             [[ -n "$API_VERSION" ]] && run_args+=(--api-version "$API_VERSION")
 
-            run_output=$(sf flow run test "${run_args[@]}" --json) || true
-            run_json=$(printf '%s\n' "$run_output" | extract_json)
+            run_test_command Flow sf flow run test "${run_args[@]}"
+            run_json=$RUN_JSON
             test_run_id=$(echo "$run_json" | jq -r '.result.testRunId // empty' 2>/dev/null)
 
             if [[ -z "$test_run_id" ]]; then
@@ -500,7 +545,7 @@ runs:
                 flow_outcome="Skipped"
               else
                 if [[ -z "$cli_error" ]]; then
-                  echo "$run_output"
+                  echo "$RUN_OUTPUT"
                 fi
                 echo "::error::Flow tests could not run: ${cli_error:-the CLI returned no test run ID}"
                 overall_exit=1
