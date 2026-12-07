@@ -214,6 +214,19 @@ runs:
           done
         }
 
+        # Once an org has used up its daily limit of asynchronous Apex tests, it
+        # refuses every test run with an unspecific UNKNOWN_EXCEPTION until the
+        # limit resets. When a run could not start, reads the org's limits and
+        # names this as the reason if the limit is used up.
+        explain_test_limit() {
+          local args=(--json) limits
+          [[ -n "$TARGET_ORG" ]] && args+=(--target-org "$TARGET_ORG")
+          [[ -n "$API_VERSION" ]] && args+=(--api-version "$API_VERSION")
+          limits=$(sf org list limits "${args[@]}" 2>/dev/null | extract_json)
+          echo "$limits" | jq -r '.result[]? | select(.name == "DailyAsyncApexTests" and .remaining <= 0)
+            | "::error::The org has used up its daily limit of asynchronous Apex tests (DailyAsyncApexTests: \(.max - .remaining) of \(.max) used), so it starts no test run until the limit resets."' 2>/dev/null || true
+        }
+
         # Splits a comma- or newline-separated input into the global SPLIT array
         # and trims the surrounding whitespace, so that both notations work:
         #   apex-tests: 'AccountServiceTest,LeadServiceTest'
@@ -431,6 +444,7 @@ runs:
             apex_outcome="Skipped"
           elif [[ -n "$cli_error" ]]; then
             echo "::error::Apex tests could not run: $cli_error"
+            explain_test_limit
             overall_exit=$code
           else
             echo "❌ Apex tests failed: ${apex_failing:-?} failing"
@@ -548,6 +562,7 @@ runs:
                   echo "$RUN_OUTPUT"
                 fi
                 echo "::error::Flow tests could not run: ${cli_error:-the CLI returned no test run ID}"
+                explain_test_limit
                 overall_exit=1
               fi
             else

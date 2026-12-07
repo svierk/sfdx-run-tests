@@ -83,6 +83,8 @@ An org refuses an Apex or Flow test run with `ALREADY_IN_PROCESS` while the same
 
 Within one repository, a [concurrency group](https://docs.github.com/en/actions/using-jobs/using-concurrency) on the job that tests in the org keeps its runs from overlapping in the first place. Concurrency groups don't reach across repositories, so where several repositories share an org, the retry is what keeps them from failing each other's runs.
 
+Such an org also reaches its daily limit of asynchronous Apex tests sooner: 500 test classes a day, or 10 times the number of test classes in the org if that is more, and every run counts each class it runs. Once the limit is used up, the org refuses every test run with an unspecific `UNKNOWN_EXCEPTION` until the limit resets. When a run could not start, the action reads the org's limits and names the used-up limit in a second error. A retry doesn't help here; running only a repository's own tests, with `apex-class-names`, keeps the limit in reach.
+
 ### Apex tests only (default)
 
 ```yaml
