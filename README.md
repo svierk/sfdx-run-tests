@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false # the GITHUB_TOKEN is not needed after the checkout - don't leave it in .git/config
 
       - name: Select Node Version
-        uses: svierk/get-node-version@v1.5.2
+        uses: svierk/get-node-version@v1.6.0
 
       - name: Install Dependencies
         run: npm ci --ignore-scripts
@@ -53,7 +53,7 @@ jobs:
           flow: false
 
       - name: SonarCloud Scan
-        uses: SonarSource/sonarqube-scan-action@v8.2.1
+        uses: SonarSource/sonarqube-scan-action@v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 ```
@@ -211,7 +211,7 @@ sonar.apex.coverage.reportPath=./tests/apex/test-result-codecoverage.json
 Every `uses:` reference in the snippets above is **pinned to an exact release version**, e.g. `svierk/sfdx-run-tests@v1.6.0`. Do the same in your own pipelines:
 
 - **Never reference a mutable ref** such as `@main` or `@v1`. It runs whatever code sits behind that branch/tag at run time - with access to your org credentials - so a compromised or rewritten ref would run unnoticed.
-- **Good - pin to an exact release tag** (`@v1.5.0`). Readable, concrete, and bumped through reviewed pull requests. This is what this repository itself uses.
+- **Good - pin to an exact release tag** (`@v1.6.0`). Readable, concrete, and bumped through reviewed pull requests. This is what this repository itself uses.
 - **Strictest - pin to a full-length commit SHA** (`@a1b2c3d…`) with the version as a trailing comment. A SHA can never be re-pointed by the publisher; the cost is readability.
 - **Enable [Dependabot](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/keeping-your-actions-up-to-date-with-dependabot) for `github-actions`** in the repository that holds your pipelines, so those pins are bumped for you instead of silently ageing.
 
